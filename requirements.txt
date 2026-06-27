@@ -1,0 +1,9 @@
+torch>=2.0.0
+torchvision>=0.15.0
+numpy
+pillow
+opencv-python
+tqdm
+matplotlib
+timm>=0.9.0
+rasterio>=1.3.0  # 读取多波段 TIF
