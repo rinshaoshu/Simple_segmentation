@@ -116,6 +116,12 @@ class Config:
             "output_stride":      16,           # 8 或 16
             "pretrained":         True,         # 是否使用 ImageNet 预训练权重
         },
+        "dual_resnet34_unet": {
+            "en1":          [0, 1],      # encoder1 接收通道 0~1 (2ch)
+            "en2":          [2, 4],      # encoder2 接收通道 2~4 (3ch)
+            "bilinear":     True,         # True=双线性上采样 False=转置卷积
+            "decoder_ch":   [256, 128, 64, 32],
+        },
     }
 
     def get_model_params(self) -> dict:

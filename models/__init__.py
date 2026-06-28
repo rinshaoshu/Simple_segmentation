@@ -42,6 +42,7 @@ def _auto_register():
             print(f"[models] 跳过 {mod_name}: {e}")
             continue
         # 查找模块中的模型类
+        
         for attr_name in dir(mod):
             cls = getattr(mod, attr_name)
             if (isinstance(cls, type) and
