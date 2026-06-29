@@ -1,102 +1,85 @@
 """
-ResNet34-UNet —— ResNet34 编码器 + UNet 风格解码器
-ResNet34 编码器通过 timm 加载（支持预训练），解码器手写。
+ResNet34-UNet —— 单 ResNet34 编码器 + UNet 原生 DecoderBlock 解码器
 
-用法: model = ResNet34UNet(num_classes=2, pretrained=True, bilinear=True)
+结构：
+  ResNet34 → [e0, e1, e2, e3, e4]
+  ↓ pre_conv 降维到 decode_channels(64)
+  ↓ DecoderBlock ×5（上采样 → concat → 双卷积）
+  ↓ seg_head
+
+用法: model = ResNet34UNet(num_classes=2, in_channels=14, pretrained=True)
 """
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-
-class ConvBnRelu(nn.Module):
-    """Conv → BN → ReLU"""
-    def __init__(self, in_ch, out_ch, kernel_size=3, padding=1):
-        super().__init__()
-        self.conv = nn.Sequential(
-            nn.Conv2d(in_ch, out_ch, kernel_size, padding=padding, bias=False),
-            nn.BatchNorm2d(out_ch),
-            nn.ReLU(inplace=True),
-        )
-
-    def forward(self, x):
-        return self.conv(x)
-
-
-class DecoderBlock(nn.Module):
-    """解码器块: 上采样 → 拼接 → 两层卷积"""
-    def __init__(self, in_ch, skip_ch, out_ch, bilinear=True):
-        super().__init__()
-        if bilinear:
-            self.up = nn.Upsample(scale_factor=2, mode="bilinear", align_corners=True)
-        else:
-            self.up = nn.ConvTranspose2d(in_ch, in_ch, kernel_size=2, stride=2)
-
-        self.conv1 = ConvBnRelu(in_ch + skip_ch, out_ch)
-        self.conv2 = ConvBnRelu(out_ch, out_ch)
-
-    def forward(self, x, skip):
-        x = self.up(x)
-        # 处理尺寸不匹配
-        if x.size()[2:] != skip.size()[2:]:
-            x = F.interpolate(x, size=skip.size()[2:], mode="bilinear", align_corners=True)
-        x = torch.cat([x, skip], dim=1)
-        x = self.conv1(x)
-        x = self.conv2(x)
-        return x
+from .dual_encoder import ConvBnRelu, DecoderBlock
 
 
 class ResNet34UNet(nn.Module):
     """
-    ResNet34 编码器 + UNet 解码器
+    单 ResNet34 编码器 + UNet 原生解码器
 
     Args:
-        num_classes : 输出类别数
-        pretrained  : 是否使用 ImageNet 预训练权重
-        decoder_ch  : 解码器每层通道数 [256, 128, 64, 32]
-        bilinear    : True=双线性上采样, False=转置卷积
-        in_channels : 输入图像通道数
+        num_classes     : 输出类别数
+        in_channels     : 输入图像通道数
+        bilinear        : True=双线性上采样, False=转置卷积
+        decode_channels : 解码器统一通道数（默认 64）
+        dropout         : seg_head dropout 概率
+        pretrained      : 是否使用 ImageNet 预训练权重
     """
     __model_name__ = "resnet34_unet"
 
-    # ResNet34 各阶段输出通道数
-    ENC_CHANNELS = [3, 64, 64, 128, 256, 512]  # x0到x5
-
-    def __init__(self, num_classes, pretrained=True,
-                 decoder_ch=None, bilinear=True, in_channels=3):
+    def __init__(self, num_classes, in_channels=3, bilinear=True,
+                 decode_channels=64, dropout=0.1, pretrained=True):
         super().__init__()
-        if decoder_ch is None:
-            decoder_ch = [256, 128, 64, 32]
 
+        dc = decode_channels
+
+        # ---- 单 ResNet34 编码器 ----
         import timm
-        # 用 timm 加载 resnet34 作为 encoder（仅保留特征层）
         self.backbone = timm.create_model(
             "resnet34", pretrained=pretrained, features_only=True,
             out_indices=(0, 1, 2, 3, 4),
             in_chans=in_channels,
         )
+        # 各层输出通道: [64, 64, 128, 256, 512]
+        enc_chs = self.backbone.feature_info.channels()
 
-        # 编码器各级输出通道: [64, 64, 128, 256, 512]
-        enc_channels = self.backbone.feature_info.channels()
+        # ---- pre_conv: 统一映射到 decode_channels ----
+        self.pre_conv4 = ConvBnRelu(enc_chs[4], dc)  # 512 → 64
+        self.pre_conv3 = ConvBnRelu(enc_chs[3], dc)  # 256 → 64
+        self.pre_conv2 = ConvBnRelu(enc_chs[2], dc)  # 128 → 64
+        self.pre_conv1 = ConvBnRelu(enc_chs[1], dc)  #  64 → 64
+        self.pre_conv0 = ConvBnRelu(enc_chs[0], dc)  #  64 → 64
 
-        center_ch = enc_channels[-1]  # 512
-        self.center = ConvBnRelu(center_ch, center_ch)
+        self.centre_conv = ConvBnRelu(dc, dc)         #  64 → 64, 4×4
 
-        # 解码器（从深到浅）
-        self.dec4 = DecoderBlock(center_ch,      enc_channels[3], decoder_ch[0], bilinear)  # 512→256
-        self.dec3 = DecoderBlock(decoder_ch[0],   enc_channels[2], decoder_ch[1], bilinear)  # 256→128
-        self.dec2 = DecoderBlock(decoder_ch[1],   enc_channels[1], decoder_ch[2], bilinear)  # 128→64
-        self.dec1 = DecoderBlock(decoder_ch[2],   enc_channels[0], decoder_ch[3], bilinear)  # 64→32
+        # stem: 原图 → 全分辨率特征 (128×128)，用作 dec0 的 skip
+        self.stem = ConvBnRelu(in_channels, dc)        # in_ch → 64
 
-        self.seg_head = nn.Conv2d(decoder_ch[3], num_classes, kernel_size=1)
+        # ---- UNet 原生解码器（DecoderBlock ×5） ----
+        self.dec4 = DecoderBlock(dc, dc, dc, bilinear)  #  4→8,   skip e3
+        self.dec3 = DecoderBlock(dc, dc, dc, bilinear)  #  8→16,  skip e2
+        self.dec2 = DecoderBlock(dc, dc, dc, bilinear)  # 16→32,  skip e1
+        self.dec1 = DecoderBlock(dc, dc, dc, bilinear)  # 32→64,  skip e0
+        self.dec0 = DecoderBlock(dc, dc, dc, bilinear)  # 64→128, skip stem
 
-        self._init_decoder_weights()
+        # ---- 分割头 ----
+        self.seg_head = nn.Sequential(
+            ConvBnRelu(dc, dc),
+            nn.Dropout2d(dropout),
+            nn.Conv2d(dc, num_classes, kernel_size=1),
+        )
 
-    def _init_decoder_weights(self):
+        self._init_weights()
+
+    def _init_weights(self):
         for m in self.modules():
-            if isinstance(m, nn.Conv2d) and m is not self.seg_head:
-                nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, mode='fan_out',
+                                        nonlinearity='relu')
                 if m.bias is not None:
                     nn.init.constant_(m.bias, 0)
             elif isinstance(m, nn.BatchNorm2d):
@@ -104,18 +87,24 @@ class ResNet34UNet(nn.Module):
                 nn.init.constant_(m.bias, 0)
 
     def forward(self, x):
-        # 编码器: [x0, x1, x2, x3, x4]
-        # 通道:  [64, 64, 128, 256, 512]
+        orig = x                            # 原始输入 (128×128)
+        # 编码
         features = self.backbone(x)
-        x0, x1, x2, x3, x4 = features
+        e0, e1, e2, e3, e4 = features
 
-        # 中心
-        x = self.center(x4)
+        # 统一通道
+        e4 = self.pre_conv4(e4)   # 512 → 64
+        e3 = self.pre_conv3(e3)   # 256 → 64
+        e2 = self.pre_conv2(e2)   # 128 → 64
+        e1 = self.pre_conv1(e1)   #  64 → 64
+        e0 = self.pre_conv0(e0)   #  64 → 64
 
-        # 解码器
-        x = self.dec4(x, x3)
-        x = self.dec3(x, x2)
-        x = self.dec2(x, x1)
-        x = self.dec1(x, x0)
+        # UNet 原生解码（DecoderBlock 链）
+        x = self.centre_conv(e4)              # dc,  4×4
+        x = self.dec4(x, e3)                  # dc,  8×8
+        x = self.dec3(x, e2)                  # dc, 16×16
+        x = self.dec2(x, e1)                  # dc, 32×32
+        x = self.dec1(x, e0)                  # dc, 64×64
+        x = self.dec0(x, self.stem(orig))     # dc, 128×128
 
         return self.seg_head(x)

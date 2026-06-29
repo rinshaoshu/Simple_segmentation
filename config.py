@@ -97,7 +97,7 @@ class Config:
     #     自定义: 将模型文件放入 models/ 目录，类名用 __model_name__ 属性声明，
     #             然后在此处填写对应名称，框架自动发现，无需修改任何其他文件。
     # ==================================================================
-    MODEL_NAME = "unet"
+    MODEL_NAME = "resnet34_unet"
 
     # ---- 模型专属超参数字典（每个模型读取自己 key 下的参数）----
     # 新增模型时在此嵌套字典中添加对应 key 即可，不污染顶层命名空间
@@ -107,9 +107,10 @@ class Config:
             "bilinear":           True,  # True=双线性上采样 False=转置卷积
         },
         "resnet34_unet": {
-            "pretrained":         True,  # 是否使用 ImageNet 预训练权重
-            "decoder_ch":         [256, 128, 64, 32],  # 解码器每层通道数
-            "bilinear":           True,  # True=双线性上采样 False=转置卷积
+            "bilinear":         True,  # True=双线性上采样 False=转置卷积
+            "decode_channels":  64,    # 解码器统一通道数
+            "dropout":          0.1,   # seg_head dropout 概率
+            "pretrained":       False,  # 是否使用 ImageNet 预训练权重
         },
         "deeplabv3plus": {
             "backbone":           "resnet50",  # timm 模型名: resnet50 / resnet101
@@ -117,10 +118,11 @@ class Config:
             "pretrained":         True,         # 是否使用 ImageNet 预训练权重
         },
         "dual_resnet34_unet": {
-            "en1":          [0, 1],      # encoder1 接收通道 0~1 (2ch)
-            "en2":          [2, 4],      # encoder2 接收通道 2~4 (3ch)
-            "bilinear":     True,         # True=双线性上采样 False=转置卷积
-            "decoder_ch":   [256, 128, 64, 32],
+            "en1":              [0, 11],      # encoder1 接收通道
+            "en2":              [12, 13],      # encoder2 接收通道
+            "bilinear":         True,         # True=双线性上采样 False=转置卷积
+            "decode_channels":  64,           # 解码器统一通道数
+            "dropout":          0.1,          # seg_head dropout 概率
         },
     }
 
@@ -205,7 +207,7 @@ class Config:
     # ==================================================================
     #  9. 输出 / 日志
     # ==================================================================
-    EXP_NAME    = "unet_l4s"               # 实验名，用于区分不同运行
+    EXP_NAME    = "res34_l4s"               # 实验名，用于区分不同运行
     OUTPUT_DIR  = "runs"  # 所有输出的根目录
 
     # 以下路径自动由 EXP_NAME 生成，无需手动修改

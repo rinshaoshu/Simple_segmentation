@@ -1,9 +1,9 @@
 """
-DualResNet34-UNet —— 双编码器 + 融合 + 解码器
+DualResNet34-UNet —— 双编码器 + 融合 + UNet 原生解码器
 
 两个 ResNet34 分别接收不同通道子集 (en1 / en2)，
 逐层通过 LargeSelectiveKernel + 门控乘法 + 通道注意力融合，
-最后经 UNet 风格解码器输出分割结果。
+最后经 UNet 风格 DecoderBlock 链输出分割结果。
 
 用法:
     model = DualResNet34UNet(
@@ -18,17 +18,39 @@ import torch.nn.functional as F
 
 
 class ConvBnRelu(nn.Module):
-    """Conv → BN → ReLU"""
-    def __init__(self, in_ch, out_ch, kernel_size=3, padding=1):
+    """Conv → BN → ReLU（兼容 kernel_size=1）"""
+    def __init__(self, in_ch, out_ch, kernel_size=3, padding=None):
         super().__init__()
+        if padding is None:
+            padding = kernel_size // 2
         self.conv = nn.Sequential(
             nn.Conv2d(in_ch, out_ch, kernel_size, padding=padding, bias=False),
             nn.BatchNorm2d(out_ch),
-            nn.ReLU(inplace=True),
+            nn.ReLU(),
         )
 
     def forward(self, x):
         return self.conv(x)
+
+
+class DecoderBlock(nn.Module):
+    """UNet 原生上采样模块：上采样 → concat(skip) → 双卷积"""
+    def __init__(self, in_ch, skip_ch, out_ch, bilinear=True):
+        super().__init__()
+        self.up = (nn.Upsample(scale_factor=2, mode='bilinear', align_corners=True)
+                   if bilinear else
+                   nn.ConvTranspose2d(in_ch, in_ch, 2, stride=2))
+        self.conv1 = ConvBnRelu(in_ch + skip_ch, out_ch)
+        self.conv2 = ConvBnRelu(out_ch, out_ch)
+
+    def forward(self, x, skip):
+        x = self.up(x)
+        if x.size()[2:] != skip.size()[2:]:
+            x = F.interpolate(x, size=skip.size()[2:], mode='bilinear', align_corners=True)
+        x = torch.cat([x, skip], dim=1)
+        x = self.conv1(x)
+        x = self.conv2(x)
+        return x
 
 
 # ========================= 融合模块 =========================
@@ -40,7 +62,7 @@ class ChannelAttention(nn.Module):
         self.max_pool = nn.AdaptiveMaxPool2d(1)
         self.mlp = nn.Sequential(
             nn.Conv2d(channels, channels // reduction, 1, bias=False),
-            nn.ReLU(inplace=True),
+            nn.ReLU(),
             nn.Conv2d(channels // reduction, channels, 1, bias=False),
         )
         self.sigmoid = nn.Sigmoid()
@@ -66,7 +88,7 @@ class LargeSelectiveKernel(nn.Module):
         self.attn_conv1 = nn.Conv2d(channels * 2, channels // 4, 1)
         self.attn_conv2 = nn.Conv2d(channels // 4, channels * self.num_branches, 1)
         self.bn = nn.BatchNorm2d(channels)
-        self.relu = nn.ReLU(inplace=True)
+        self.relu = nn.ReLU()
 
     def forward(self, x):
         branches_out = [conv(x) for conv in self.branches]
@@ -95,7 +117,7 @@ class FusionModule(nn.Module):
         self.conv2 = nn.Conv2d(channels, channels, 1)
         self.ca = ChannelAttention(channels)
         self.bn = nn.BatchNorm2d(channels)
-        self.relu = nn.ReLU(inplace=True)
+        self.relu = nn.ReLU()
 
     def forward(self, f1, f2):
         o1 = self.conv1(self.lsk1(f1))
@@ -105,46 +127,31 @@ class FusionModule(nn.Module):
         return self.ca(fused)
 
 
-# ========================= Decoder =========================
-class DecoderBlock(nn.Module):
-    """上采样 → concat skip → 两层卷积"""
-    def __init__(self, in_ch, skip_ch, out_ch, bilinear=True):
-        super().__init__()
-        self.up = (nn.Upsample(scale_factor=2, mode="bilinear", align_corners=True)
-                   if bilinear else
-                   nn.ConvTranspose2d(in_ch, in_ch, 2, stride=2))
-        self.conv1 = ConvBnRelu(in_ch + skip_ch, out_ch)
-        self.conv2 = ConvBnRelu(out_ch, out_ch)
 
-    def forward(self, x, skip):
-        x = self.up(x)
-        if x.size()[2:] != skip.size()[2:]:
-            x = F.interpolate(x, size=skip.size()[2:], mode="bilinear", align_corners=True)
-        x = torch.cat([x, skip], dim=1)
-        x = self.conv1(x)
-        return self.conv2(x)
 
 
 # ========================= 主模型 =========================
 class DualResNet34UNet(nn.Module):
     """
-    双 ResNet34 编码器 + 逐层融合 + UNet 解码器
+    双 ResNet34 编码器 + 逐层融合 + Decoder
 
     Args:
-        num_classes : 类别数
-        in_channels : 输入总通道数
-        en1, en2    : [start, end] 闭区间，各 encoder 使用的通道范围
-        bilinear    : 上采样方式 (True=插值, False=转置卷积)
-        decoder_ch  : 解码器通道 [D3, D2, D1, D0]
+        num_classes     : 类别数
+        in_channels     : 输入总通道数
+        en1, en2        : [start, end] 闭区间，各 encoder 使用的通道范围
+        bilinear        : 上采样方式 (True=插值, False=转置卷积)
+        decode_channels : 解码器统一通道数
+        dropout         : seg_head 中的 Dropout 概率
     """
     __model_name__ = "dual_resnet34_unet"
 
     def __init__(self, num_classes, in_channels=14,
                  en1=(0, 1), en2=(2, 4),
-                 bilinear=True, decoder_ch=None):
+                 bilinear=True, decode_channels=None,
+                 dropout=0.1):
         super().__init__()
-        if decoder_ch is None:
-            decoder_ch = [256, 128, 64, 32]
+        if decode_channels is None:
+            decode_channels = 64
 
         ch1 = en1[1] - en1[0] + 1
         ch2 = en2[1] - en2[0] + 1
@@ -163,6 +170,7 @@ class DualResNet34UNet(nn.Module):
         )
 
         enc_chs = self.encoder1.feature_info.channels()   # [64, 64, 128, 256, 512]
+        dc = decode_channels
 
         # 4层融合 (x0~x3 做 skip)
         self.fuse0 = FusionModule(enc_chs[0])  # 64
@@ -173,19 +181,32 @@ class DualResNet34UNet(nn.Module):
         # Centre 融合 (x4 concat → 512)
         self.centre_conv = ConvBnRelu(enc_chs[4] * 2, enc_chs[4])
 
-        # Decoder
-        self.dec3 = DecoderBlock(enc_chs[4],  enc_chs[3], decoder_ch[0], bilinear)
-        self.dec2 = DecoderBlock(decoder_ch[0], enc_chs[2], decoder_ch[1], bilinear)
-        self.dec1 = DecoderBlock(decoder_ch[1], enc_chs[1], decoder_ch[2], bilinear)
-        self.dec0 = DecoderBlock(decoder_ch[2], enc_chs[0], decoder_ch[3], bilinear)
+        # ---- Decoder（UNet 原生 DecoderBlock ×5） ----
+        self.pre_conv   = ConvBnRelu(enc_chs[4], dc, kernel_size=1)  # 512→dc, 4×4
+        self.pre_conv_f3 = ConvBnRelu(enc_chs[3], dc)                # 256→dc, 8×8
+        self.pre_conv_f2 = ConvBnRelu(enc_chs[2], dc)                # 128→dc, 16×16
+        self.pre_conv_f1 = ConvBnRelu(enc_chs[1], dc)                #  64→dc, 32×32
+        self.pre_conv_f0 = ConvBnRelu(enc_chs[0], dc)                #  64→dc, 64×64
 
-        self.seg_head = nn.Conv2d(decoder_ch[3], num_classes, 1)
+        self.stem = ConvBnRelu(in_channels, dc)                       # in_ch→dc, 128×128
+
+        self.dec4 = DecoderBlock(dc, dc, dc, bilinear)   #  4→8,   skip f3
+        self.dec3 = DecoderBlock(dc, dc, dc, bilinear)   #  8→16,  skip f2
+        self.dec2 = DecoderBlock(dc, dc, dc, bilinear)   # 16→32,  skip f1
+        self.dec1 = DecoderBlock(dc, dc, dc, bilinear)   # 32→64,  skip f0
+        self.dec0 = DecoderBlock(dc, dc, dc, bilinear)   # 64→128, skip stem
+
+        self.seg_head = nn.Sequential(
+            ConvBnRelu(dc, dc),
+            nn.Dropout2d(p=dropout),
+            nn.Conv2d(dc, num_classes, kernel_size=1),
+        )
 
         self._init_weights()
 
     def _init_weights(self):
         for m in self.modules():
-            if isinstance(m, nn.Conv2d) and m is not self.seg_head:
+            if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
                 if m.bias is not None:
                     nn.init.constant_(m.bias, 0)
@@ -194,7 +215,7 @@ class DualResNet34UNet(nn.Module):
                 nn.init.constant_(m.bias, 0)
 
     def forward(self, x):
-        H, W = x.shape[2], x.shape[3]
+        x_orig = x
         x1 = x[:, self.en1_range[0]:self.en1_range[1]]
         x2 = x[:, self.en2_range[0]:self.en2_range[1]]
 
@@ -210,10 +231,12 @@ class DualResNet34UNet(nn.Module):
         # Centre 融合
         centre = self.centre_conv(torch.cat([feats1[4], feats2[4]], dim=1))
 
-        # Decoder
-        x = self.dec3(centre, f3)
-        x = self.dec2(x, f2)
-        x = self.dec1(x, f1)
-        x = self.dec0(x, f0)
-        x = self.seg_head(x)
-        return F.interpolate(x, size=(H, W), mode="bilinear", align_corners=False)
+        # Decoder（UNet 原生 DecoderBlock 链）
+        x = self.pre_conv(centre)                   # 512→dc, 4×4
+        x = self.dec4(x, self.pre_conv_f3(f3))      #  4→8,   skip f3(256→dc)
+        x = self.dec3(x, self.pre_conv_f2(f2))      #  8→16,  skip f2(128→dc)
+        x = self.dec2(x, self.pre_conv_f1(f1))      # 16→32,  skip f1(64→dc)
+        x = self.dec1(x, self.pre_conv_f0(f0))      # 32→64,  skip f0(64→dc)
+        x = self.dec0(x, self.stem(x_orig))         # 64→128, skip stem(128×128)
+
+        return self.seg_head(x)
