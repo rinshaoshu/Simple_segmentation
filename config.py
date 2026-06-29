@@ -110,7 +110,6 @@ class Config:
             "bilinear":         True,  # True=双线性上采样 False=转置卷积
             "decode_channels":  64,    # 解码器统一通道数
             "dropout":          0.1,   # seg_head dropout 概率
-            "pretrained":       False,  # 是否使用 ImageNet 预训练权重
         },
         "deeplabv3plus": {
             "backbone":           "resnet50",  # timm 模型名: resnet50 / resnet101

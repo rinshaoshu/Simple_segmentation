@@ -7,7 +7,7 @@ ResNet34-UNet —— 单 ResNet34 编码器 + UNet 原生 DecoderBlock 解码器
   ↓ DecoderBlock ×5（上采样 → concat → 双卷积）
   ↓ seg_head
 
-用法: model = ResNet34UNet(num_classes=2, in_channels=14, pretrained=True)
+用法: model = ResNet34UNet(num_classes=2, in_channels=14)
 """
 
 import torch
@@ -27,12 +27,11 @@ class ResNet34UNet(nn.Module):
         bilinear        : True=双线性上采样, False=转置卷积
         decode_channels : 解码器统一通道数（默认 64）
         dropout         : seg_head dropout 概率
-        pretrained      : 是否使用 ImageNet 预训练权重
     """
     __model_name__ = "resnet34_unet"
 
     def __init__(self, num_classes, in_channels=3, bilinear=True,
-                 decode_channels=64, dropout=0.1, pretrained=True):
+                 decode_channels=64, dropout=0.1):
         super().__init__()
 
         dc = decode_channels
@@ -40,7 +39,7 @@ class ResNet34UNet(nn.Module):
         # ---- 单 ResNet34 编码器 ----
         import timm
         self.backbone = timm.create_model(
-            "resnet34", pretrained=pretrained, features_only=True,
+            "resnet34", pretrained=False, features_only=True,
             out_indices=(0, 1, 2, 3, 4),
             in_chans=in_channels,
         )
