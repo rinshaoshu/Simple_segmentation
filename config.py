@@ -239,7 +239,6 @@ class Config:
     # ==================================================================
     SEED   = 42
     DEVICE = "cuda"                     # "cuda" | "cpu"
-    AMP    = True                       # 混合精度训练（需要 CUDA）
 
 
 cfg = Config()

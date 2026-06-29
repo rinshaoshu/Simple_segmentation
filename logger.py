@@ -306,7 +306,7 @@ class TrainLogger:
                 "LOG_DIR", "PRED_DIR",
             ]),
             ("其他", [
-                "SEED", "DEVICE", "AMP",
+                "SEED", "DEVICE",
             ]),
         ]
 

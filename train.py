@@ -25,7 +25,6 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.amp import GradScaler, autocast
 from tqdm import tqdm
 
 from config import cfg
@@ -96,7 +95,7 @@ def load_pretrained_weights(path: str, model):
 #  单 epoch 训练
 # ==================================================================
 def train_one_epoch(model, loader, optimizer, criterion,
-                    scaler, device, logger, epoch):
+                    device, logger, epoch):
     model.train()
     total_loss = 0.0
     n          = len(loader)
@@ -110,23 +109,13 @@ def train_one_epoch(model, loader, optimizer, criterion,
 
         optimizer.zero_grad()
 
-        # 混合精度
-        with autocast("cuda", enabled=cfg.AMP and device.type == "cuda"):
-            logits = model(imgs)
-            loss   = criterion(logits, lbls)
+        logits = model(imgs)
+        loss   = criterion(logits, lbls)
 
-        if cfg.AMP and device.type == "cuda":
-            scaler.scale(loss).backward()
-            if cfg.GRAD_CLIP > 0:
-                scaler.unscale_(optimizer)
-                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.GRAD_CLIP)
-            scaler.step(optimizer)
-            scaler.update()
-        else:
-            loss.backward()
-            if cfg.GRAD_CLIP > 0:
-                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.GRAD_CLIP)
-            optimizer.step()
+        loss.backward()
+        if cfg.GRAD_CLIP > 0:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.GRAD_CLIP)
+        optimizer.step()
 
         total_loss += loss.item()
         pbar.set_postfix(loss=f"{loss.item():.4f}")
@@ -150,9 +139,8 @@ def validate(model, loader, criterion, device, epoch):
         imgs = imgs.to(device, non_blocking=True)
         lbls = lbls.to(device, non_blocking=True)
 
-        with autocast("cuda", enabled=cfg.AMP and device.type == "cuda"):
-            logits = model(imgs)
-            loss   = criterion(logits, lbls)
+        logits = model(imgs)
+        loss   = criterion(logits, lbls)
 
         total_loss += loss.item()
         preds = logits.argmax(dim=1)
@@ -178,8 +166,6 @@ def main(args):
     # ---- 日志 ----
     logger = TrainLogger(cfg)
     logger.info(f"使用设备: {device}")
-    if cfg.AMP and device.type == "cuda":
-        logger.info("混合精度 (AMP) 已开启")
 
     # ---- 数据 ----
     train_loader = get_dataloader("train", augment=True)
@@ -196,7 +182,6 @@ def main(args):
     optimizer = build_optimizer(cfg, model)
     scheduler = build_scheduler(cfg, optimizer)
     criterion = build_loss(cfg, device=device)
-    scaler    = GradScaler("cuda", enabled=cfg.AMP and device.type == "cuda")
 
     # ---- 断点续训 ----
     start_epoch = 0
@@ -222,7 +207,7 @@ def main(args):
 
         # ---- 训练 ----
         train_loss = train_one_epoch(
-            model, train_loader, optimizer, criterion, scaler,
+            model, train_loader, optimizer, criterion,
             device, logger, epoch
         )
         logger.log_epoch(epoch, "train",
