@@ -4,7 +4,7 @@ test.py  ——  测试与推理脚本
 用法:
     python test.py                           # 加载 cfg.BEST_MODEL，带 TTA
     python test.py --weights path/to/xxx.pth
-    python test.py --no-label               # 无标签纯推理
+    python test.py --no-img               # 无标签纯推理
     python test.py --no-tta                 # 关闭 TTA
 
 TTA (测试时增强):
@@ -345,7 +345,7 @@ def run_test(weights_path: str, use_label: bool):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--weights",  type=str, default="")
-    parser.add_argument("--no-label", action="store_true")
+    parser.add_argument("--no-img", action="store_true")
     parser.add_argument("--no-tta",   action="store_true")
     args = parser.parse_args()
 

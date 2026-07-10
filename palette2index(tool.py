@@ -33,8 +33,8 @@ from PIL import Image
 # =============================================================================
 
 # 必填配置
-DATA_ROOT = "data/L4S"  # 数据根目录，包含 img/ 和 label/
-PALETTE = [[0, 0, 0],[255, 255, 255]]  # 调色板 [R,G,B] 列表
+DATA_ROOT = "data/sen12"  # 数据根目录，包含 index/ 和 img/
+PALETTE = [[0],[1]]  # 调色板 [R,G,B] 列表
 
 # 可选配置
 CLASS_NAMES = ["background", "landslide"]  # 类别名称列表，如 ["background", "road"]，None则自动生成 class_0, class_1, ...
@@ -241,7 +241,7 @@ def get_directory_structure(data_root):
     structure = {}
 
     # 检查各个目录
-    for dir_name in ['img', 'label', 'index']:
+    for dir_name in ['index', 'img', 'index']:
         dir_path = data_root / dir_name
         if dir_path.exists():
             file_count = len([f for f in dir_path.iterdir() if f.is_file()])
@@ -417,8 +417,8 @@ def process_dataset():
     """
     # 使用全局配置
     data_root = Path(DATA_ROOT)
-    img_dir = data_root / 'img'
-    label_dir = data_root / 'label'
+    img_dir = data_root / 'index'
+    label_dir = data_root / 'img'
     index_dir = data_root / INDEX_DIR
     mapping_file = data_root / MAPPING_FILE
     palette = PALETTE
@@ -578,8 +578,8 @@ def process_dataset():
     print(f"  测试集: {len(test_files)} 张 (test.txt)")
     print(f"\n最终目录结构:")
     print(f"  {data_root}/")
-    print(f"  ├── img/          (原始图像)")
-    print(f"  ├── label/        (原始RGB标签)")
+    print(f"  ├── index/          (原始图像)")
+    print(f"  ├── img/        (原始RGB标签)")
     print(f"  ├── index/        (单通道索引图) ← 新建")
     print(f"  ├── train.txt     ← 新建")
     print(f"  ├── val.txt       ← 新建")

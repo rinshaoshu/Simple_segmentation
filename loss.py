@@ -6,13 +6,14 @@ loss.py  ——  常用语义分割损失函数 + 统一构建入口
     loss = criterion(logits, labels)
 
 支持的损失 (cfg.LOSS_NAME):
-    "ce"        ：交叉熵（带可选类别权重 + label smoothing）
-    "dice"      ：多类别 Soft Dice
-    "combined"  ：CE × cfg.CE_WEIGHT + Dice × cfg.DICE_WEIGHT
-    "focal"     ：Focal Loss
-    "tversky"   ：Tversky Loss（FP/FN 不对称惩罚）
-    "lovasz"    ：Lovász-Softmax（基于 submodular 函数的 IoU 代理损失）
-    "boundary"  ：Boundary Loss（CE + 边缘感知项）
+    "ce"         ：交叉熵（带可选类别权重 + img smoothing）
+    "dice"       ：多类别 Soft Dice
+    "combined"   ：CE × cfg.CE_WEIGHT + Dice × cfg.DICE_WEIGHT
+    "focal_dice" ：Focal × cfg.CE_WEIGHT + Dice × cfg.DICE_WEIGHT
+    "focal"      ：Focal Loss
+    "tversky"    ：Tversky Loss（FP/FN 不对称惩罚）
+    "lovasz"     ：Lovász-Softmax（基于 submodular 函数的 IoU 代理损失）
+    "boundary"   ：Boundary Loss（CE + 边缘感知项）
 """
 
 import torch
@@ -37,7 +38,7 @@ class CELoss(nn.Module):
     """
     标准 CE，支持:
       - 类别权重 (CLASS_WEIGHTS)
-      - label smoothing (LABEL_SMOOTHING)
+      - img smoothing (LABEL_SMOOTHING)
       - ignore_index
     """
     def __init__(self, cfg, device="cpu", ignore_index: int = -100):
@@ -96,7 +97,24 @@ class CombinedLoss(nn.Module):
 
 
 # ==================================================================
-#  4. Focal Loss
+#  4. Focal + Dice Loss
+# ==================================================================
+class FocalDiceLoss(nn.Module):
+    """Focal + Dice 联合损失，使用 cfg.CE_WEIGHT / DICE_WEIGHT 控制比例"""
+    def __init__(self, cfg, device="cpu"):
+        super().__init__()
+        self.focal = FocalLoss(cfg, device)
+        self.dice  = DiceLoss()
+        self.focal_w = cfg.CE_WEIGHT
+        self.dice_w  = cfg.DICE_WEIGHT
+
+    def forward(self, logits, labels):
+        return (self.focal_w * self.focal(logits, labels) +
+                self.dice_w  * self.dice(logits, labels))
+
+
+# ==================================================================
+#  5. Focal Loss
 # ==================================================================
 class FocalLoss(nn.Module):
     """
@@ -125,7 +143,7 @@ class FocalLoss(nn.Module):
 
 
 # ==================================================================
-#  5. Tversky Loss
+#  6. Tversky Loss
 # ==================================================================
 class TverskyLoss(nn.Module):
     """
@@ -154,7 +172,7 @@ class TverskyLoss(nn.Module):
 
 
 # ==================================================================
-#  6. Lovász-Softmax Loss
+#  7. Lovász-Softmax Loss
 # ==================================================================
 class LovaszSoftmaxLoss(nn.Module):
     """
@@ -215,7 +233,7 @@ class LovaszSoftmaxLoss(nn.Module):
 
 
 # ==================================================================
-#  7. Boundary Loss
+#  8. Boundary Loss
 # ==================================================================
 class BoundaryLoss(nn.Module):
     """
@@ -261,13 +279,14 @@ class BoundaryLoss(nn.Module):
 #  统一构建入口
 # ==================================================================
 _LOSS_REGISTRY = {
-    "ce":        lambda cfg, device: CELoss(cfg, device),
-    "dice":      lambda cfg, device: DiceLoss(),
-    "combined":  lambda cfg, device: CombinedLoss(cfg, device),
-    "focal":     lambda cfg, device: FocalLoss(cfg, device),
-    "tversky":   lambda cfg, device: TverskyLoss(cfg),
-    "lovasz":    lambda cfg, device: LovaszSoftmaxLoss(),
-    "boundary":  lambda cfg, device: BoundaryLoss(cfg, device),
+    "ce":          lambda cfg, device: CELoss(cfg, device),
+    "dice":        lambda cfg, device: DiceLoss(),
+    "combined":    lambda cfg, device: CombinedLoss(cfg, device),
+    "focal_dice":  lambda cfg, device: FocalDiceLoss(cfg, device),
+    "focal":       lambda cfg, device: FocalLoss(cfg, device),
+    "tversky":     lambda cfg, device: TverskyLoss(cfg),
+    "lovasz":      lambda cfg, device: LovaszSoftmaxLoss(),
+    "boundary":    lambda cfg, device: BoundaryLoss(cfg, device),
 }
 
 

@@ -16,8 +16,8 @@ from PIL import Image
 # ======================================================================
 #  配置区 —— 只改这里
 # ======================================================================
-INPUT_IMG_DIR   = r"data/real/img"           # 原始图像目录
-INPUT_LABEL_DIR = r"data/real/label"         # 原始标签目录 (RGB)
+INPUT_IMG_DIR   = r"data/real/index"           # 原始图像目录
+INPUT_LABEL_DIR = r"data/real/img"         # 原始标签目录 (RGB)
 OUTPUT_IMG_DIR  = r"data/real/img_aug"       # 增强后图像输出目录
 OUTPUT_LABEL_DIR= r"data/real/label_aug"     # 增强后标签输出目录 (RGB)
 NUM_AUGMENTED   = 9                          # 每张原图生成多少张增强图
@@ -66,7 +66,7 @@ def load_rgb(path: str) -> np.ndarray:
 # ---------- 随机增强操作 ---------- #
 
 def random_rotation(img: np.ndarray, lbl: np.ndarray):
-    """随机旋转，img 用双线性，lbl 用最近邻"""
+    """随机旋转，index 用双线性，lbl 用最近邻"""
     angle = random.uniform(*ROTATION_RANGE)
     if angle == 0:
         return img, lbl
@@ -78,7 +78,7 @@ def random_rotation(img: np.ndarray, lbl: np.ndarray):
 
 
 def random_zoom(img: np.ndarray, lbl: np.ndarray):
-    """随机缩放，img 用双线性，lbl 用最近邻，最后 resize 回原尺寸"""
+    """随机缩放，index 用双线性，lbl 用最近邻，最后 resize 回原尺寸"""
     h, w = img.shape[:2]
     scale = random.uniform(*ZOOM_RANGE)
     new_h, new_w = int(h * scale), int(w * scale)
@@ -140,7 +140,7 @@ def _pad_to_size(img: np.ndarray, lbl: np.ndarray, h: int, w: int):
 
 
 def augment_one(img: np.ndarray, lbl: np.ndarray):
-    """对一对 (img, lbl) 施加完整的随机增强管线"""
+    """对一对 (index, lbl) 施加完整的随机增强管线"""
     img, lbl = random_rotation(img, lbl)
     img, lbl = random_zoom(img, lbl)
     img, lbl = random_mirror(img, lbl)

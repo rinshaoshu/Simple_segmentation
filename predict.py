@@ -14,7 +14,7 @@ TTA 与概率图由顶部常量控制。
 用法:
     python predict.py --input path/to/image.tif
     python predict.py --input path/to/folder/
-    python predict.py --input img.tif --weights xxx.pth --no-tta
+    python predict.py --input index.tif --weights xxx.pth --no-tta
 
   设置顶部 PRED_* 常量后，可直接:
     python predict.py

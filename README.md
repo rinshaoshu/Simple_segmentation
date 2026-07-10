@@ -71,7 +71,7 @@ data/
 ```python
 from utils import generate_split_files
 generate_split_files(
-    img_dir="data/img",
+    img_dir="data/index",
     output_dir="data",
     train_ratio=0.7,
     val_ratio=0.15,

@@ -43,7 +43,7 @@ def list_files_to_txt(directory, output_file="files_list.txt"):
 
 if __name__ == "__main__":
     # ========== 只需在这里修改路径 ==========
-    target_dir = r"data/test/img"  # 修改为您的实际目录路径
+    target_dir = r"data/test/index"  # 修改为您的实际目录路径
     # =====================================
 
     list_files_to_txt(target_dir)

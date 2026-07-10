@@ -2,7 +2,7 @@
 dataset.py  ——  通用语义分割 Dataset 基类
 
 适用任意数据集，只需在 config.py 中配置路径和类别即可。
-读取 img/ 原始图像 + index/ 单通道索引标签。
+读取 index/ 原始图像 + index/ 单通道索引标签。
 """
 
 import os

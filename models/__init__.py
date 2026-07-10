@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import List
 
 
-# 手动导入已知模型（避免循环导入）
+# 手动导入已知模型
 from .unet import UNet
-from .resnet34_unet import ResNet34UNet
 from .deeplabv3plus import DeepLabV3Plus
+from .cmx import CMX
+from .sa_gate import SA_Gate
 
 
 _MODEL_REGISTRY: dict = {}
